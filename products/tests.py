@@ -12,7 +12,6 @@ def api_client():
 @pytest.fixture
 def sample_products(db):
     Product.objects.create(
-        id=1,
         nm_id=101,
         name="Product A",
         price=1000,
@@ -21,7 +20,6 @@ def sample_products(db):
         reviews_count=50,
     )
     Product.objects.create(
-        id=2,
         nm_id=102,
         name="Product B",
         price=2000,
@@ -30,7 +28,6 @@ def sample_products(db):
         reviews_count=150,
     )
     Product.objects.create(
-        id=3,
         nm_id=103,
         name="Product C",
         price=3000,

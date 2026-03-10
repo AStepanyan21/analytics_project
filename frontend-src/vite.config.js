@@ -8,4 +8,8 @@ export default defineConfig({
     outDir: path.resolve(__dirname, '../static/frontend'),
     emptyOutDir: true,
   },
+  test: {
+    environment: 'jsdom',
+    setupFiles: './src/test/setup.js',
+  },
 })
