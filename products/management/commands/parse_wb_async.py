@@ -2,7 +2,7 @@ import asyncio
 import logging
 from asgiref.sync import sync_to_async
 import httpx
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from products.models import Product
 
 logger = logging.getLogger(__name__)
@@ -13,6 +13,8 @@ logging.basicConfig(
 )
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
+REQUEST_DELAY_SECONDS = 1
+MAX_RETRIES = 3
 BASE_URL = (
     "https://search.wb.ru/exactmatch/ru/common/v4/search"
     "?ab_testing=false&appType=1&curr=rub&dest=-1257786"
@@ -40,13 +42,36 @@ class Command(BaseCommand):
 
     async def fetch_page(self, client: httpx.AsyncClient, query: str, page: int):
         url = BASE_URL.format(query=query, page=page)
-        try:
-            response = await client.get(url, headers=HEADERS, timeout=10)
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Failed to fetch page {page}: {e}")
-            return None
+        for attempt in range(1, MAX_RETRIES + 1):
+            try:
+                response = await client.get(url, headers=HEADERS, timeout=10)
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as exc:
+                status_code = exc.response.status_code
+                logger.error(
+                    "Failed to fetch page %s on attempt %s/%s: HTTP %s",
+                    page,
+                    attempt,
+                    MAX_RETRIES,
+                    status_code,
+                )
+                if status_code != 429 or attempt == MAX_RETRIES:
+                    raise CommandError(
+                        f"Failed to fetch page {page}: HTTP {status_code}"
+                    ) from exc
+                await asyncio.sleep(REQUEST_DELAY_SECONDS * attempt)
+            except httpx.HTTPError as exc:
+                logger.error(
+                    "Failed to fetch page %s on attempt %s/%s: %s",
+                    page,
+                    attempt,
+                    MAX_RETRIES,
+                    exc,
+                )
+                if attempt == MAX_RETRIES:
+                    raise CommandError(f"Failed to fetch page {page}: {exc}") from exc
+                await asyncio.sleep(REQUEST_DELAY_SECONDS * attempt)
 
     @sync_to_async
     def save_products(self, products_data):
@@ -72,20 +97,18 @@ class Command(BaseCommand):
 
     async def parse_all_pages(self, query: str, pages: int):
         async with httpx.AsyncClient() as client:
-            tasks = [
-                self.fetch_page(client, query, page) for page in range(1, pages + 1)
-            ]
-            results = await asyncio.gather(*tasks)
+            total_saved = 0
+            for page in range(1, pages + 1):
+                if page > 1:
+                    await asyncio.sleep(REQUEST_DELAY_SECONDS)
 
-        total_saved = 0
-        for idx, data in enumerate(results, start=1):
-            if not data:
-                self.stdout.write(self.style.WARNING(f"No data on page {idx}"))
-                continue
-            products = data.get("data", {}).get("products", [])
-            saved = await self.save_products(products)
-            total_saved += saved
-            self.stdout.write(self.style.SUCCESS(f"Page {idx}: saved {saved} products"))
+                data = await self.fetch_page(client, query, page)
+                products = data.get("data", {}).get("products", [])
+                saved = await self.save_products(products)
+                total_saved += saved
+                self.stdout.write(
+                    self.style.SUCCESS(f"Page {page}: saved {saved} products")
+                )
 
         self.stdout.write(self.style.SUCCESS(f"Total saved products: {total_saved}"))
         logger.info(f"Async parsing done. Query: {query}, Total saved: {total_saved}")
