@@ -88,10 +88,22 @@ poetry run python manage.py parse_wb_async laptop --pages 3
 
 ## Running tests
 
-Run the test suite with:
+Run all backend and frontend tests with:
 
 ```bash
-poetry run pytest
+make test
+```
+
+Run only backend tests with:
+
+```bash
+make test-backend
+```
+
+Run only frontend tests with:
+
+```bash
+make test-frontend
 ```
 
 ---
@@ -117,6 +129,5 @@ docker-compose exec web python manage.py migrate
 ```bash
 docker-compose exec web python manage.py parse_wb_async laptop --pages 3
 ```
-
 
 
