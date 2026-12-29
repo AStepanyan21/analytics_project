@@ -1,26 +1,36 @@
+# --- Frontend build -------------------------------------------------------
+FROM node:22-alpine AS frontend
+WORKDIR /build/frontend-src
+COPY frontend-src/package.json frontend-src/package-lock.json ./
+RUN npm ci
+COPY frontend-src/ ./
+RUN npm run build
+
+# --- Backend --------------------------------------------------------------
 FROM python:3.11-slim
 
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    libpq-dev \
-    curl \
-    gcc \
-    && rm -rf /var/lib/apt/lists/*
-
-ENV POETRY_VERSION=1.8.0
-
-RUN curl -sSL https://install.python-poetry.org | python3 - \
-    && ln -s /root/.local/bin/poetry /usr/local/bin/poetry
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    POETRY_VERSION=1.8.5 \
+    POETRY_VIRTUALENVS_CREATE=false
 
 WORKDIR /app
 
-COPY pyproject.toml poetry.lock* /app/
+RUN pip install "poetry==${POETRY_VERSION}"
 
-RUN poetry config virtualenvs.create false \
-    && poetry install --no-root --only main
+COPY pyproject.toml poetry.lock ./
+RUN poetry install --only main --no-root --no-interaction --no-ansi
 
-COPY . /app
+COPY . .
+COPY --from=frontend /build/static/frontend ./static/frontend
+
+RUN SECRET_KEY=build-only python manage.py collectstatic --noinput \
+    && useradd --create-home --uid 1000 app \
+    && chown -R app:app /app
+USER app
 
 EXPOSE 8000
 
-CMD ["poetry", "run", "gunicorn", "analytics_project.wsgi:application", "--bind", "0.0.0.0:8000"]
+ENTRYPOINT ["./docker-entrypoint.sh"]
+CMD ["gunicorn", "analytics_project.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--access-logfile", "-"]

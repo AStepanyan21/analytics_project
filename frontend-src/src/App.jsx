@@ -1,135 +1,144 @@
-import React, { useEffect, useState } from "react";
-import axios from "axios";
-import Slider from "rc-slider";
-import "rc-slider/assets/index.css";
-import { Table } from "./Table";
-import { PriceHistogram } from "./charts/PriceHistogram";
+import { useEffect, useMemo, useState } from "react";
+
+import { buildFilterParams, fetchProducts, fetchStats, isCancel } from "./api";
 import { DiscountVsRating } from "./charts/DiscountVsRating";
+import { PriceHistogram } from "./charts/PriceHistogram";
+import { Filters } from "./components/Filters";
+import { Pagination } from "./components/Pagination";
+import { ProductTable } from "./components/ProductTable";
+import { SummaryCards } from "./components/SummaryCards";
+import { useDebouncedValue } from "./hooks/useDebouncedValue";
+
+export const PAGE_SIZE = 20;
+export const DEBOUNCE_MS = 400;
+
+const INITIAL_FILTERS = {
+  priceRange: null, // null = no price filter
+  minRating: 0,
+  minReviews: 0,
+  search: "",
+};
+
+const EMPTY_BOUNDS = { min: 0, max: null };
 
 export default function App() {
-  const [products, setProducts] = useState([]);
-  const [minRating, setMinRating] = useState(0);
-  const [minReviews, setMinReviews] = useState(0);
-  const [priceRange, setPriceRange] = useState([0, 100000]);
-  const [loading, setLoading] = useState(false);
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [ordering, setOrdering] = useState("");
+  const [offset, setOffset] = useState(0);
 
-  const fetchProducts = async () => {
+  const [page, setPage] = useState({ count: 0, results: [] });
+  const [stats, setStats] = useState(null);
+  const [bounds, setBounds] = useState(EMPTY_BOUNDS);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const debouncedFilters = useDebouncedValue(filters, DEBOUNCE_MS);
+  const filterParams = useMemo(
+    () => buildFilterParams(debouncedFilters),
+    [debouncedFilters],
+  );
+
+  // Table and charts are loaded together, so they always describe the same data.
+  useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
-    try {
-      const params = {
-        rating__gte: minRating,
-        reviews_count__gte: minReviews,
-        price__gte: priceRange[0],
-        price__lte: priceRange[1],
-        limit: 100,
-      };
-      const response = await axios.get("/api/products/", { params });
-      setProducts(response.data.results || []);
-    } catch (err) {
-      console.error("Error fetching products", err);
-    } finally {
-      setLoading(false);
-    }
+    setError(null);
+
+    const listParams = { ...filterParams, limit: PAGE_SIZE, offset };
+    if (ordering) listParams.ordering = ordering;
+
+    Promise.all([
+      fetchProducts(listParams, controller.signal),
+      fetchStats(filterParams, controller.signal),
+    ])
+      .then(([productsPage, statsData]) => {
+        setPage(productsPage);
+        setStats(statsData);
+        const { min, max } = statsData.price_bounds;
+        if (max !== null) {
+          setBounds({ min: Math.floor(Number(min)), max: Math.ceil(Number(max)) });
+        }
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (isCancel(err)) return;
+        console.error("Failed to load products", err);
+        setError("Не удалось загрузить данные. Попробуйте обновить страницу.");
+        setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [filterParams, ordering, offset]);
+
+  const updateFilters = (patch) => {
+    setFilters((prev) => ({ ...prev, ...patch }));
+    setOffset(0);
   };
 
-  useEffect(() => {
-    fetchProducts();
-  }, []);
+  const resetFilters = () => {
+    setFilters(INITIAL_FILTERS);
+    setOrdering("");
+    setOffset(0);
+  };
+
+  const changeOrdering = (value) => {
+    setOrdering(value);
+    setOffset(0);
+  };
 
   return (
-    <div className="container mt-5">
-      <h1 className="mb-4">Product Analytics</h1>
-
-      {/* FILTERS */}
-      <div className="row g-3 mb-4">
-        {/* Price Range */}
-        <div className="col-md-4">
-          <label className="form-label">Price Range</label>
-          <div className="d-flex align-items-center mb-2">
-            <input
-              type="number"
-              className="form-control me-2"
-              placeholder="Min"
-              value={priceRange[0]}
-              onChange={(e) => {
-                const newMin = parseInt(e.target.value) || 0;
-                setPriceRange([newMin, priceRange[1]]);
-              }}
-            />
-            <input
-              type="number"
-              className="form-control"
-              placeholder="Max"
-              value={priceRange[1]}
-              onChange={(e) => {
-                const newMax = parseInt(e.target.value) || 0;
-                setPriceRange([priceRange[0], newMax]);
-              }}
-            />
+    <div className="container py-4">
+      <header className="d-flex align-items-center justify-content-between mb-4">
+        <h1 className="h3 mb-0">Аналитика товаров Wildberries</h1>
+        {loading && (
+          <div
+            className="spinner-border spinner-border-sm text-primary"
+            role="status"
+          >
+            <span className="visually-hidden">Загрузка...</span>
           </div>
-          <Slider
-            range
-            min={0}
-            max={100000}
-            step={500}
-            value={priceRange}
-            onChange={setPriceRange}
-          />
-        </div>
+        )}
+      </header>
 
-        {/* Min Rating */}
-        <div className="col-md-4">
-          <label className="form-label">Min Rating</label>
-          <input
-            type="number"
-            className="form-control"
-            value={minRating}
-            step="0.1"
-            min="0"
-            max="5"
-            onChange={(e) => setMinRating(parseFloat(e.target.value))}
-          />
-        </div>
+      <Filters
+        filters={filters}
+        bounds={bounds}
+        onChange={updateFilters}
+        onReset={resetFilters}
+      />
 
-        {/* Min Reviews */}
-        <div className="col-md-4">
-          <label className="form-label">Min Reviews</label>
-          <input
-            type="number"
-            className="form-control"
-            value={minReviews}
-            onChange={(e) => setMinReviews(parseInt(e.target.value))}
-          />
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          {error}
+        </div>
+      )}
+
+      <SummaryCards summary={stats?.summary} />
+
+      <div className="row g-3 mb-4">
+        <div className="col-lg-6">
+          <PriceHistogram bins={stats?.price_histogram ?? []} />
+        </div>
+        <div className="col-lg-6">
+          <DiscountVsRating rows={stats?.discount_by_rating ?? []} />
         </div>
       </div>
 
-      {/* Apply Filters */}
-      <button
-        onClick={fetchProducts}
-        className="btn btn-primary mb-4"
-      >
-        Apply Filters
-      </button>
-
-      {/* Loading state */}
-      {loading ? (
-        <p>Loading...</p>
-      ) : (
-        <>
-          {/* Table */}
-          <Table products={products} />
-
-          {/* Charts */}
-          <div className="row mt-4">
-            <div className="col-md-6">
-              <PriceHistogram products={products} />
-            </div>
-            <div className="col-md-6">
-              <DiscountVsRating products={products} />
-            </div>
-          </div>
-        </>
-      )}
+      <div className="card">
+        <div className="card-body" style={{ opacity: loading ? 0.6 : 1 }}>
+          <ProductTable
+            products={page.results}
+            ordering={ordering}
+            onSort={changeOrdering}
+          />
+          <Pagination
+            count={page.count}
+            limit={PAGE_SIZE}
+            offset={offset}
+            onChange={setOffset}
+          />
+        </div>
+      </div>
     </div>
   );
 }

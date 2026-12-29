@@ -437,4 +437,6 @@ sketch
 # End of https://www.toptal.com/developers/gitignore/api/pycharm,node,django,react
 
 .*.log
-.env
+.envstaticfiles/
+.vscode/
+CLAUDE.md

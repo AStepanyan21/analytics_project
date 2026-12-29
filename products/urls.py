@@ -1,6 +1,8 @@
-from django.urls import path
-from .views import ProductListView
+from rest_framework.routers import DefaultRouter
 
-urlpatterns = [
-    path("products/", ProductListView.as_view(), name="product-list"),
-]
+from .views import ProductViewSet
+
+router = DefaultRouter()
+router.register("products", ProductViewSet, basename="product")
+
+urlpatterns = router.urls

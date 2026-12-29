@@ -1,40 +1,71 @@
-name: Test CI
+name: CI
 
 on:
   push:
   pull_request:
 
 jobs:
-  test:
+  backend:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: 3.11
+          python-version: "3.11"
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Install Poetry
+        run: pipx install poetry==1.8.5
+
+      - name: Install dependencies
+        run: poetry install --no-interaction
+
+      - name: Lint (black, isort, mypy, missing migrations)
+        run: make lint
+
+      - name: Tests
+        run: make test-backend
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend-src
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend-src/package-lock.json
 
-      - name: Install Poetry
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start stack
+        run: docker compose up --build -d
+
+      - name: Smoke test
         run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8000/api/products/ && break
+            sleep 2
+          done
+          curl -fsS http://localhost:8000/api/products/stats/
+          curl -fsS http://localhost:8000/ | grep -q 'id="root"'
 
-      - name: Install backend dependencies
-        run: poetry install --no-root
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs
 
-      - name: Install frontend dependencies
-        working-directory: frontend-src
-        run: npm ci
-
-      - name: Run all tests
-        run: make test
+      - name: Stop stack
+        if: always()
+        run: docker compose down -v

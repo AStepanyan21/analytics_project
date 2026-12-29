@@ -1,0 +1,14 @@
+.git
+.github
+.idea
+.vscode
+.env
+.mypy_cache
+.pytest_cache
+**/__pycache__
+**/node_modules
+db.sqlite3
+*.log
+staticfiles
+static/frontend
+CLAUDE.md

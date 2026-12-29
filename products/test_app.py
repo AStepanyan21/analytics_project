@@ -8,28 +8,6 @@ from products.models import Product
 from products.serializers import ProductSerializer
 
 
-@pytest.fixture
-def client():
-    return Client()
-
-
-@pytest.fixture
-def product_factory(db):
-    def create_product(**overrides):
-        defaults = {
-            "nm_id": 1000,
-            "name": "Sample product",
-            "price": Decimal("1200.00"),
-            "discounted_price": Decimal("999.99"),
-            "rating": 4.2,
-            "reviews_count": 12,
-        }
-        defaults.update(overrides)
-        return Product.objects.create(**defaults)
-
-    return create_product
-
-
 @pytest.mark.django_db
 def test_product_string_representation(product_factory):
     product = product_factory(name="Laptop", discounted_price=Decimal("899.50"))
@@ -51,7 +29,7 @@ def test_product_default_ordering_is_newest_first(product_factory):
 def test_product_serializer_contains_all_expected_fields(product_factory):
     product = product_factory()
 
-    serializer = ProductSerializer(product)
+    serializer = ProductSerializer(Product.objects.with_discount().get(pk=product.pk))
 
     assert set(serializer.data) == {
         "id",
@@ -59,15 +37,18 @@ def test_product_serializer_contains_all_expected_fields(product_factory):
         "name",
         "price",
         "discounted_price",
+        "discount_percent",
         "rating",
         "reviews_count",
+        "wb_url",
         "created_at",
+        "updated_at",
     }
 
 
 @pytest.mark.django_db
-def test_index_view_renders_react_container(client):
-    response = client.get(reverse("react-index"))
+def test_index_view_renders_react_container():
+    response = Client().get(reverse("react-index"))
 
     assert response.status_code == 200
     assert "products/index.html" in [template.name for template in response.templates]
@@ -75,12 +56,12 @@ def test_index_view_renders_react_container(client):
 
 
 @pytest.mark.django_db
-def test_product_list_supports_ordering(client, product_factory):
+def test_product_list_supports_ordering(api_client, product_factory):
     product_factory(nm_id=1001, name="Mid", price=Decimal("2000.00"))
     product_factory(nm_id=1002, name="Cheap", price=Decimal("1000.00"))
     product_factory(nm_id=1003, name="Expensive", price=Decimal("3000.00"))
 
-    response = client.get(reverse("product-list"), {"ordering": "price"})
+    response = api_client.get(reverse("product-list"), {"ordering": "price"})
 
     assert response.status_code == 200
     prices = [Decimal(item["price"]) for item in response.json()["results"]]
